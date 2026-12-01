@@ -5,6 +5,10 @@ use image::ImageFormat;
 
 #[tauri::command]
 pub async fn generate_preview(path: String) -> Result<Vec<u8>, String> {
+    let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
+    if ext == "pdf" {
+        return Err("PDF 暂不支持预览，仅支持导出加水印".to_string());
+    }
     let img = load_image(&path)?;
 
     let max_dimension = 1200u32;
