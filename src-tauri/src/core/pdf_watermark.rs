@@ -147,8 +147,14 @@ fn set_page_resources(
             Object::Dictionary(d) => d.clone(),
             _ => Dictionary::new(),
         };
-        resources.set("Font", Object::Dictionary(dictionary! { "F1" => font_id }));
-        resources.set("ExtGState", Object::Dictionary(dictionary! { "GS1" => gs_id }));
+        // Only add our font if not already present, to avoid overwriting
+        // the original PDF's font resources.
+        if !resources.has(b"Font") {
+            resources.set("Font", Object::Dictionary(dictionary! { "F1" => font_id }));
+        }
+        if !resources.has(b"ExtGState") {
+            resources.set("ExtGState", Object::Dictionary(dictionary! { "GS1" => gs_id }));
+        }
         page_dict.set("Resources", Object::Dictionary(resources));
     } else {
         let mut resources = Dictionary::new();
@@ -227,7 +233,7 @@ fn build_content_ops(
             ));
             content.operations.push(Operation::new(
                 "Tj",
-                vec![Object::String(utf16be_bytes(line), StringFormat::Hexadecimal)],
+                vec![Object::String(utf16be_bytes(line), StringFormat::Literal)],
             ));
             content.operations.push(Operation::new("ET", vec![]));
         }
