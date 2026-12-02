@@ -1,6 +1,7 @@
 import { Stage, Layer, Image as KonvaImage, Text } from 'react-konva'
 import { useEffect, useState, useMemo } from 'react'
 import { invoke } from '@tauri-apps/api/core'
+import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import { useWatermarkStore } from '../store/useWatermarkStore'
 
 interface PreviewCanvasProps {
@@ -29,6 +30,55 @@ interface LayoutResult {
 
 const LINE_HEIGHT_BASE = 1.0
 const CJK_FONT_FAMILY = "'Scorpion Watermark SC', sans-serif"
+let pdfWorkerBootstrapUrl: string | null = null
+
+function ensurePromiseWithResolvers() {
+  const promiseConstructor = Promise as PromiseConstructor & {
+    withResolvers?: <T>() => {
+      promise: Promise<T>
+      resolve: (value: T | PromiseLike<T>) => void
+      reject: (reason?: unknown) => void
+    }
+  }
+  if (promiseConstructor.withResolvers) return
+
+  promiseConstructor.withResolvers = <T,>() => {
+    let resolve!: (value: T | PromiseLike<T>) => void
+    let reject!: (reason?: unknown) => void
+    const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+      resolve = resolvePromise
+      reject = rejectPromise
+    })
+    return { promise, resolve, reject }
+  }
+}
+
+function getPdfWorkerBootstrapUrl(workerUrl: string) {
+  if (!pdfWorkerBootstrapUrl) {
+    const resolvedWorkerUrl = new URL(workerUrl, window.location.href).href
+    const bootstrap = `
+      if (typeof Promise.withResolvers !== 'function') {
+        Promise.withResolvers = function () {
+          let resolve
+          let reject
+          const promise = new Promise((resolvePromise, rejectPromise) => {
+            resolve = resolvePromise
+            reject = rejectPromise
+          })
+          return { promise, resolve, reject }
+        }
+      }
+      if (typeof ArrayBuffer.prototype.transferToFixedLength !== 'function') {
+        ArrayBuffer.prototype.transferToFixedLength = function (length) {
+          return this.slice(0, length)
+        }
+      }
+      import(${JSON.stringify(resolvedWorkerUrl)})
+    `
+    pdfWorkerBootstrapUrl = URL.createObjectURL(new Blob([bootstrap], { type: 'text/javascript' }))
+  }
+  return pdfWorkerBootstrapUrl
+}
 
 export default function PreviewCanvas({ filePath }: PreviewCanvasProps) {
   const [image, setImage] = useState<HTMLImageElement | null>(null)
@@ -37,6 +87,9 @@ export default function PreviewCanvas({ filePath }: PreviewCanvasProps) {
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null)
   const [layout, setLayout] = useState<LayoutResult | null>(null)
   const [stageSize, setStageSize] = useState({ width: MAX_STAGE_WIDTH, height: MAX_STAGE_HEIGHT })
+  const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null)
+  const [pdfPage, setPdfPage] = useState(1)
+  const [pdfPageCount, setPdfPageCount] = useState(0)
   const [fontReady, setFontReady] = useState(false)
   const config = useWatermarkStore((s) => s.config)
 
@@ -67,11 +120,16 @@ export default function PreviewCanvas({ filePath }: PreviewCanvasProps) {
   }, [config.visible.text])
 
   useEffect(() => {
+    setImage(null)
+    setImageSize(null)
+    setLayout(null)
+    setPdfDocument(null)
+    setPdfPage(1)
+    setPdfPageCount(0)
+
     if (!filePath) {
-      setImage(null)
       setError(null)
-      setImageSize(null)
-      setLayout(null)
+      setLoading(false)
       return
     }
 
@@ -79,16 +137,46 @@ export default function PreviewCanvas({ filePath }: PreviewCanvasProps) {
     setLoading(true)
     setError(null)
 
+    if (filePath.toLowerCase().endsWith('.pdf')) {
+      let loadingTask: PDFDocumentLoadingTask | null = null
+      invoke<number[]>('read_file', { path: filePath })
+        .then(async (bytes) => {
+          if (cancelled) return null
+          ensurePromiseWithResolvers()
+          const [pdfjs, worker] = await Promise.all([
+            import('pdfjs-dist/legacy/build/pdf.mjs'),
+            import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
+          ])
+          pdfjs.GlobalWorkerOptions.workerSrc = getPdfWorkerBootstrapUrl(worker.default)
+          loadingTask = pdfjs.getDocument({ data: Uint8Array.from(bytes) })
+          return loadingTask.promise
+        })
+        .then((document) => {
+          if (cancelled || !document) return
+          setPdfPageCount(document.numPages)
+          setPdfDocument(document)
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) {
+            setError(`PDF 加载失败：${String(err)}`)
+            setLoading(false)
+          }
+        })
+
+      return () => {
+        cancelled = true
+        if (loadingTask) void loadingTask.destroy()
+      }
+    }
+
     invoke<number[]>('generate_preview', { path: filePath })
       .then((bytes) => {
         if (cancelled) return
-        console.log('[PreviewCanvas] generate_preview returned', bytes.length, 'bytes')
         const blob = new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' })
         const url = URL.createObjectURL(blob)
         const img = new window.Image()
         img.onload = () => {
           if (!cancelled) {
-            console.log('[PreviewCanvas] Image loaded:', img.naturalWidth, 'x', img.naturalHeight)
             setImage(img)
             setImageSize({ width: img.naturalWidth, height: img.naturalHeight })
             setLoading(false)
@@ -106,7 +194,6 @@ export default function PreviewCanvas({ filePath }: PreviewCanvasProps) {
       })
       .catch((err) => {
         if (!cancelled) {
-          console.error('[PreviewCanvas] generate_preview error:', err)
           setError(String(err))
           setLoading(false)
         }
@@ -116,6 +203,56 @@ export default function PreviewCanvas({ filePath }: PreviewCanvasProps) {
       cancelled = true
     }
   }, [filePath])
+
+  useEffect(() => {
+    if (!pdfDocument) return
+
+    let cancelled = false
+    setLoading(true)
+    pdfDocument.getPage(pdfPage)
+      .then((page) => {
+        const baseViewport = page.getViewport({ scale: 1 })
+        const scale = Math.min(
+          MAX_STAGE_WIDTH / baseViewport.width,
+          MAX_STAGE_HEIGHT / baseViewport.height,
+          1,
+        )
+        const viewport = page.getViewport({ scale })
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.ceil(viewport.width)
+        canvas.height = Math.ceil(viewport.height)
+        const context = canvas.getContext('2d')
+        if (!context) throw new Error('无法创建 PDF 页面画布')
+
+        return page.render({ canvas, canvasContext: context, viewport }).promise.then(() => canvas)
+      })
+      .then((canvas) => {
+        if (cancelled) return
+        const img = new window.Image()
+        img.onload = () => {
+          if (cancelled) return
+          setImage(img)
+          setImageSize({ width: img.naturalWidth, height: img.naturalHeight })
+          setLoading(false)
+        }
+        img.onerror = () => {
+          if (cancelled) return
+          setError('PDF 页面渲染失败')
+          setLoading(false)
+        }
+        img.src = canvas.toDataURL('image/png')
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(`PDF 页面渲染失败：${String(err)}`)
+          setLoading(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [pdfDocument, pdfPage])
 
   useEffect(() => {
     if (!imageSize) return
@@ -215,7 +352,7 @@ export default function PreviewCanvas({ filePath }: PreviewCanvasProps) {
   }
 
   return (
-    <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+    <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', position: 'relative' }}>
       <Stage width={stageSize.width} height={stageSize.height}>
         <Layer>
           {image && (
@@ -237,6 +374,40 @@ export default function PreviewCanvas({ filePath }: PreviewCanvasProps) {
       {layout?.font_auto_shrunk && (
         <div style={{ marginTop: '8px', fontSize: '12px', color: '#e08600', textAlign: 'center' }}>
           文字较长，已自动缩小字号并换行以完整显示
+        </div>
+      )}
+      {pdfPageCount > 0 && (
+        <div style={{
+          position: 'absolute',
+          top: 12,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 12,
+          padding: '6px 10px',
+          borderRadius: 8,
+          background: 'rgba(255,255,255,0.94)',
+          boxShadow: '0 1px 5px rgba(0,0,0,0.16)',
+          zIndex: 2,
+        }}>
+          <button
+            type="button"
+            aria-label="上一页"
+            disabled={pdfPage <= 1}
+            onClick={() => setPdfPage((page) => Math.max(1, page - 1))}
+          >
+            ‹
+          </button>
+          <span style={{ fontSize: 13 }}>{pdfPage} / {pdfPageCount}</span>
+          <button
+            type="button"
+            aria-label="下一页"
+            disabled={pdfPage >= pdfPageCount}
+            onClick={() => setPdfPage((page) => Math.min(pdfPageCount, page + 1))}
+          >
+            ›
+          </button>
         </div>
       )}
     </div>

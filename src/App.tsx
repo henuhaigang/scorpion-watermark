@@ -27,6 +27,25 @@ function App() {
 
   const handleFilePick = async (source: 'gallery' | 'camera' | 'file') => {
     setShowSourceMenu(false)
+    const isAndroid = /Android/i.test(navigator.userAgent)
+    const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    if (source === 'file' && !isAndroid && !isIOS) {
+      try {
+        const selected = await open({
+          multiple: false,
+          filters: [
+            { name: '图片', extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'raw'] },
+            { name: 'PDF', extensions: ['pdf'] },
+          ],
+        })
+        if (selected && typeof selected === 'string') setFilePath(selected)
+      } catch (err) {
+        alert('选择文件失败: ' + err)
+      }
+      return
+    }
+
     try {
       console.log('[handleFilePick] >>> Calling pick_image with source:', source)
       const result = await invoke('pick_image', {
@@ -43,6 +62,10 @@ function App() {
       const errorMsg = err instanceof Error ? err.message : String(err)
       if (errorMsg.includes('cancelled') || errorMsg.includes('Cancelled') || errorMsg.includes('User cancelled')) {
         console.log('User cancelled image picker')
+        return
+      }
+      if (source === 'file') {
+        alert('选择文件失败: ' + err)
         return
       }
       console.warn('Native picker failed, falling back to file dialog:', err)
@@ -211,7 +234,7 @@ if (isMobile) {
                     boxShadow: '0 4px 16px rgba(74,144,217,0.4)',
                   }}
                 >
-                  选择图片
+                  选择文件
                 </button>
               </div>
             )}
@@ -286,7 +309,7 @@ if (isMobile) {
                     boxShadow: '0 2px 8px rgba(74,144,217,0.3)',
                   }}
                 >
-                  导出
+                  {filePath.toLowerCase().endsWith('.pdf') ? '导出 PDF' : '导出'}
                 </button>
               )}
             </div>
@@ -340,7 +363,7 @@ if (isMobile) {
               opacity: 0.6
             }} />
             <div style={{ textAlign: 'center', marginBottom: '16px', fontSize: '16px', fontWeight: 600, color: '#1a1a1a' }}>
-              选择图片来源
+              选择文件来源
             </div>
             <button
               onClick={(e) => { e.stopPropagation(); handleFilePick('gallery'); }}

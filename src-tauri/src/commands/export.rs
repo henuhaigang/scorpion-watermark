@@ -1,22 +1,16 @@
 use crate::core::config::{OutputFormat, WatermarkConfig};
 use crate::core::pdf_watermark::add_pdf_watermark;
 use crate::core::pipeline::process_image;
+use super::file::url_to_path;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 use std::path::Path;
-use percent_encoding::percent_decode_str;
 use uuid;
 
 #[cfg(target_os = "android")]
 use jni::{JavaVM, objects::{JObject, JValue}};
 #[cfg(target_os = "android")]
 use std::io::{Read, Write};
-
-fn url_to_path(url: &str) -> String {
-    let s = url.strip_prefix("file://").unwrap_or(url);
-    let decoded = percent_decode_str(s).decode_utf8_lossy();
-    decoded.into_owned()
-}
 
 #[cfg(target_os = "android")]
 fn write_to_content_uri(content_uri: &str, src_path: &Path) -> Result<(), String> {
@@ -100,8 +94,9 @@ fn save_to_mediastore(src_path: &Path, display_name: &str, extension: &str) -> R
         &[],
     ).map_err(|e| format!("getContentResolver failed: {}", e))?.l().map_err(|e| format!("getContentResolver not object: {}", e))?;
     
-    // Determine MIME type
+    let is_pdf = extension == "pdf";
     let mime_type = match extension {
+        "pdf" => "application/pdf",
         "png" => "image/png",
         "gif" => "image/gif",
         "webp" => "image/webp",
@@ -119,15 +114,38 @@ fn save_to_mediastore(src_path: &Path, display_name: &str, extension: &str) -> R
     let relative_path_key = env.new_string("relative_path").map_err(|e| format!("new string: {}", e))?;
     let display_name_obj = env.new_string(display_name).map_err(|e| format!("new string: {}", e))?;
     let mime_type_obj = env.new_string(mime_type).map_err(|e| format!("new string: {}", e))?;
-    let relative_path_obj = env.new_string("Pictures/ScorpionWatermark").map_err(|e| format!("new string: {}", e))?;
+    let relative_path = if is_pdf {
+        "Documents/ScorpionWatermark"
+    } else {
+        "Pictures/ScorpionWatermark"
+    };
+    let relative_path_obj = env.new_string(relative_path).map_err(|e| format!("new string: {}", e))?;
     
     env.call_method(&content_values, "put", "(Ljava/lang/String;Ljava/lang/String;)V", &[JValue::Object(&display_name_key), JValue::Object(&display_name_obj)]).map_err(|e| format!("put display_name: {}", e))?;
     env.call_method(&content_values, "put", "(Ljava/lang/String;Ljava/lang/String;)V", &[JValue::Object(&mime_type_key), JValue::Object(&mime_type_obj)]).map_err(|e| format!("put mime_type: {}", e))?;
     env.call_method(&content_values, "put", "(Ljava/lang/String;Ljava/lang/String;)V", &[JValue::Object(&relative_path_key), JValue::Object(&relative_path_obj)]).map_err(|e| format!("put relative_path: {}", e))?;
     
-    // Get MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-    let mediastore_class = env.find_class("android/provider/MediaStore$Images$Media").map_err(|e| format!("find MediaStore class: {}", e))?;
-    let external_content_uri = env.get_static_field(mediastore_class, "EXTERNAL_CONTENT_URI", "Landroid/net/Uri;").map_err(|e| format!("get EXTERNAL_CONTENT_URI: {}", e))?.l().map_err(|e| format!("EXTERNAL_CONTENT_URI not object: {}", e))?;
+    let external_content_uri = if is_pdf {
+        let files_class = env.find_class("android/provider/MediaStore$Files")
+            .map_err(|e| format!("find MediaStore.Files class: {}", e))?;
+        let volume_name = env.new_string("external").map_err(|e| format!("new volume name: {}", e))?;
+        env.call_static_method(
+            files_class,
+            "getContentUri",
+            "(Ljava/lang/String;)Landroid/net/Uri;",
+            &[JValue::Object(&volume_name)],
+        )
+        .map_err(|e| format!("get PDF collection URI: {}", e))?
+        .l()
+        .map_err(|e| format!("PDF collection URI not object: {}", e))?
+    } else {
+        let mediastore_class = env.find_class("android/provider/MediaStore$Images$Media")
+            .map_err(|e| format!("find MediaStore class: {}", e))?;
+        env.get_static_field(mediastore_class, "EXTERNAL_CONTENT_URI", "Landroid/net/Uri;")
+            .map_err(|e| format!("get EXTERNAL_CONTENT_URI: {}", e))?
+            .l()
+            .map_err(|e| format!("EXTERNAL_CONTENT_URI not object: {}", e))?
+    };
     
     // Insert into MediaStore
     let content_resolver_class = env.get_object_class(&content_resolver).map_err(|e| format!("get ContentResolver class: {}", e))?;
@@ -173,8 +191,9 @@ fn save_to_mediastore(src_path: &Path, display_name: &str, extension: &str) -> R
     // Close streams
     env.call_method(&output_stream, "close", "()V", &[]).map_err(|e| format!("close output stream: {}", e))?;
     
-    // Scan the file so it appears in gallery
-    scan_media_file(&display_name, extension)?;
+    if !is_pdf {
+        scan_media_file(&display_name, extension)?;
+    }
     
     Ok(())
 }
@@ -281,6 +300,7 @@ pub async fn export_file(
     input_path: String,
     config: WatermarkConfig,
 ) -> Result<(), String> {
+    let input_path = url_to_path(&input_path);
     let input_path_buf = Path::new(&input_path);
     let input_stem = input_path_buf
         .file_stem()
@@ -292,19 +312,21 @@ pub async fn export_file(
         .unwrap_or("")
         .to_lowercase();
 
-    let target_ext = match config.output.format {
-        OutputFormat::Jpeg => "jpg",
-        OutputFormat::Png => "png",
-        OutputFormat::Heic => "heic",
-        OutputFormat::SameAsInput => {
-            if input_ext == "heic" || input_ext == "heif" {
-                "heic"
-            } else if input_ext == "png" {
-                "png"
-            } else if input_ext == "pdf" {
-                "pdf"
-            } else {
-                "jpg"
+    let target_ext = if input_ext == "pdf" {
+        "pdf"
+    } else {
+        match config.output.format {
+            OutputFormat::Jpeg => "jpg",
+            OutputFormat::Png => "png",
+            OutputFormat::Heic => "heic",
+            OutputFormat::SameAsInput => {
+                if input_ext == "heic" || input_ext == "heif" {
+                    "heic"
+                } else if input_ext == "png" {
+                    "png"
+                } else {
+                    "jpg"
+                }
             }
         }
     };
@@ -362,7 +384,7 @@ pub async fn export_file(
             .dialog()
             .file()
             .set_file_name(&default_name)
-            .add_filter("Image", &[target_ext])
+            .add_filter(if input_ext == "pdf" { "PDF" } else { "Image" }, &[target_ext])
             .blocking_save_file();
 
         let output_path = match output_path {

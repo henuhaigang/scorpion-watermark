@@ -149,7 +149,9 @@ core-graphics = "0.24"
          → 编码写出到用户指定路径
 ```
 
-PDF 路径类似，但使用 `lopdf` 加载，为每页追加内容流绘制旋转文字。
+PDF 使用 `lopdf` 加载，为每页在原有内容流之后追加透明水印图像图层。
+页面原有内容流、矢量图形及文本对象保持不变；PDF.js 负责前端逐页预览，
+不需要网络请求。水印图层使用内置字体栅格化，原页面不会被整体栅格化。
 
 ### 3.5 关键设计决策
 
@@ -204,6 +206,12 @@ PDF 路径类似，但使用 `lopdf` 加载，为每页追加内容流绘制旋�
 ### 5.4 图片选择与导出关键修复
 
 - **EXIF 方向自动纠正**：`src-tauri/src/core/image_loader.rs` 读取 JPEG EXIF Orientation 标签并自动旋转，解决竖拍图片横向显示问题
-- **导出 0KB 修复**：`src-tauri/src/commands/export.rs` 处理 iOS 文件选择器返回的 `file://` URL，正确转换为本地路径
+- **iOS PDF 文件读取**：文件选择使用原生 `UIDocumentPicker`，包括 PDF 类型；在 security-scoped 授权有效期间将所选文件复制到应用临时目录，避免原始 Downloads URL 在选择器关闭后不可访问
+- **文件 URL 规范化**：预览读取与导出均将 `file://` URL 和百分号编码路径转换为本地文件路径
 - **自定义文件名**：用户在保存对话框中修改的文件名会被保留，仅强制扩展名匹配输出格式
 - **Config 字段完整性**：导出时显式传递 `{ visible, invisible, output }` 三个字段，修复 "missing field 'visible'" 错误
+
+### 5.5 移动端验证状态（2026-12-02）
+
+- Android：Pixel 7 / API 34 模拟器完成两页 PDF 导入、预览、翻页与导出；实体设备及最低 API 24 未验证
+- iOS：iPhone 16 Pro / iOS 18.3.1 模拟器构建、安装、启动通过；PDF 文件路径修复已构建，应用内 PDF 全流程待复测

@@ -10,6 +10,7 @@ interface OutputPanelProps {
 export default function OutputPanel({ filePath }: OutputPanelProps) {
   const config = useWatermarkStore((s) => s.config)
   const updateOutput = useWatermarkStore((s) => s.updateOutput)
+  const isPdf = filePath?.toLowerCase().endsWith('.pdf') ?? false
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
   const [exportSuccess, setExportSuccess] = useState(false)
@@ -56,28 +57,34 @@ export default function OutputPanel({ filePath }: OutputPanelProps) {
     <div style={{ marginBottom: '16px' }}>
       <h3 style={{ fontSize: '14px', fontWeight: 600, marginBottom: '12px' }}>输出</h3>
 
-      <div style={{ marginBottom: '8px' }}>
-        <label style={{ display: 'block', fontSize: '12px', color: '#666', marginBottom: '4px' }}>格式</label>
-        <select
-          value={config.output.format}
-          onChange={(e) => updateOutput({ format: e.target.value as OutputFormat })}
-          style={{ width: '100%', padding: '6px', border: '1px solid #ddd', borderRadius: '4px' }}
-        >
-          <option value="sameAsInput">与原图相同</option>
-          <option value="jpeg">JPEG</option>
-          <option value="png">PNG</option>
-          <option value="heic">HEIC</option>
-        </select>
-      </div>
+      {isPdf ? (
+        <div style={{ marginBottom: '12px', fontSize: '13px', color: '#666' }}>PDF（保留原格式和页面内容）</div>
+      ) : (
+        <>
+          <div style={{ marginBottom: '8px' }}>
+            <label style={{ display: 'block', fontSize: '12px', color: '#666', marginBottom: '4px' }}>格式</label>
+            <select
+              value={config.output.format}
+              onChange={(e) => updateOutput({ format: e.target.value as OutputFormat })}
+              style={{ width: '100%', padding: '6px', border: '1px solid #ddd', borderRadius: '4px' }}
+            >
+              <option value="sameAsInput">与原图相同</option>
+              <option value="jpeg">JPEG</option>
+              <option value="png">PNG</option>
+              <option value="heic">HEIC</option>
+            </select>
+          </div>
 
-      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', marginBottom: '12px' }}>
-        <input
-          type="checkbox"
-          checked={config.output.stripMetadata}
-          onChange={(e) => updateOutput({ stripMetadata: e.target.checked })}
-        />
-        去除元数据（EXIF/GPS/IPTC/XMP）
-      </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', marginBottom: '12px' }}>
+            <input
+              type="checkbox"
+              checked={config.output.stripMetadata}
+              onChange={(e) => updateOutput({ stripMetadata: e.target.checked })}
+            />
+            去除元数据（EXIF/GPS/IPTC/XMP）
+          </label>
+        </>
+      )}
 
       <button
         onClick={handleExport}
@@ -94,7 +101,7 @@ export default function OutputPanel({ filePath }: OutputPanelProps) {
           cursor: !filePath || exporting ? 'not-allowed' : 'pointer',
         }}
       >
-        {exporting ? '导出中...' : '导出'}
+        {exporting ? '导出中...' : isPdf ? '导出 PDF' : '导出'}
       </button>
 
       {exportError && (
