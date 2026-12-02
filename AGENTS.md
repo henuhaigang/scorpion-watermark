@@ -109,12 +109,12 @@ PolyForm Noncommercial License 1.0.0（见 LICENSE）：可自由使用/复制/�
 - `skills/add-watermark-parameter/SKILL.md` —— 新增或修改水印参数、排版常量
 - `skills/rebuild-watermark-font/SKILL.md` —— 更换字体、扩充字集、修复前后端不一致
 
-## 禁止事项
+## 注意事项
 - 不要修改 src-tauri/src/main.rs（Tauri 移动端入口要求）
 - 不要在 lib.rs 中写业务逻辑，只做插件注册和 command 注册
 - 不要引入不必要的依赖，新增依赖前先说明理由
 - 不要删除或替换字体文件除非用户明确要求
-- 不要用 PDF 导出功能（`core/pdf_watermark.rs` 会覆盖原页面内容流）
+- PDF 水印会追加内容流并保留原页面内容；修改 `core/pdf_watermark.rs` 时须覆盖中文映射、Type 3 字形轮廓与平铺的回归测试
 
 ## 构建产物
 - `dist-packages/Scorpion-Watermark-<版本>-<架构>.dmg` —— 分发用 DMG（不入库）
@@ -126,7 +126,6 @@ PolyForm Noncommercial License 1.0.0（见 LICENSE）：可自由使用/复制/�
   第三方 xattr、bash 变量后接中文字符）
 
 ## 已知缺陷（勿依赖，勿声称可用）
-- `core/pdf_watermark.rs` 覆盖 `Contents` 会**破坏原 PDF 内容**，且字体/透明度/铺排均未实现
 - 隐形水印与鉴定功能**已整体停用**：底层库 `blind_watermark` 0.1.3 提取功能失效
   （实测：嵌入生效但提取恒返回全 0，改变种子/强度/尺寸/载荷长度均无效，
   0.1.3 已是最新版）。UI 入口已移除，接口返回明确错误。
