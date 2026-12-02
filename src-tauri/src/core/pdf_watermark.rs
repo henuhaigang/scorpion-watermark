@@ -5,6 +5,7 @@ use ab_glyph::{Font, FontRef, Outline, OutlineCurve, ScaleFont};
 use lopdf::content::{Content, Operation};
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 const GRAPHICS_STATE_RESOURCE_PREFIX: &str = "SWMGS";
 const FONT_RESOURCE_PREFIX: &str = "SWMFont";
@@ -15,6 +16,14 @@ pub fn add_pdf_watermark(
     output_path: &str,
     config: &VisibleWatermark,
 ) -> Result<(), String> {
+    let input = Path::new(input_path);
+    let output = Path::new(output_path);
+    if let (Ok(input), Ok(output)) = (input.canonicalize(), output.canonicalize()) {
+        if input == output {
+            return Err("The output PDF must not overwrite the input file".to_string());
+        }
+    }
+
     if !config.enabled || config.text.is_empty() {
         std::fs::copy(input_path, output_path).map_err(|e| e.to_string())?;
         return Ok(());
@@ -879,5 +888,21 @@ mod tests {
             original, result,
             "disabled watermark should produce a plain copy"
         );
+    }
+
+    #[test]
+    fn test_add_pdf_watermark_refuses_to_overwrite_source() {
+        let input = std::env::temp_dir().join("wm_pdf_in_no_overwrite.pdf");
+        build_test_pdf(input.to_str().unwrap());
+        let original = std::fs::read(&input).unwrap();
+
+        for enabled in [true, false] {
+            let mut config = test_config("机密文件");
+            config.enabled = enabled;
+            let error = add_pdf_watermark(input.to_str().unwrap(), input.to_str().unwrap(), &config)
+                .expect_err("PDF export must not overwrite its source");
+            assert!(error.contains("must not overwrite"));
+            assert_eq!(std::fs::read(&input).unwrap(), original);
+        }
     }
 }
