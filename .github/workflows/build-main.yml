@@ -1,0 +1,154 @@
+name: Build main
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-main-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - run: npm ci
+
+      - name: Build macOS DMG
+        run: |
+          if ! npx tauri build --target universal-apple-darwin --bundles dmg; then
+            echo "Universal build failed; falling back to the runner architecture."
+            npx tauri build --bundles dmg
+          fi
+
+      - name: Collect DMG
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")"
+          DMG="$(find src-tauri/target -type f -path '*/bundle/dmg/*.dmg' -print -quit)"
+          test -n "$DMG" || { echo "DMG not found"; exit 1; }
+
+          if [[ "$DMG" == *universal-apple-darwin* ]]; then
+            ARCH="universal"
+          else
+            ARCH="$(uname -m)"
+          fi
+          mkdir -p "$RUNNER_TEMP/packages"
+          cp "$DMG" "$RUNNER_TEMP/packages/Scorpion-Watermark-${VERSION}-${ARCH}.dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg
+          path: ${{ runner.temp }}/packages/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios-sim
+
+      - run: npm ci
+
+      - name: Initialize iOS project
+        run: npx tauri ios init --ci --skip-targets-install
+
+      - name: Build iOS simulator app
+        run: npx tauri ios build --target aarch64-sim --no-sign
+
+      - name: Collect simulator app
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")"
+          APP="$(find src-tauri -type d -name '*.app' -print -quit)"
+          test -n "$APP" || { echo "iOS simulator app not found"; exit 1; }
+
+          mkdir -p "$RUNNER_TEMP/packages"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" \
+            "$RUNNER_TEMP/packages/Scorpion-Watermark-${VERSION}-iOS-Simulator.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-app
+          path: ${{ runner.temp }}/packages/*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platforms;android-37
+
+      - name: Install Android NDK
+        run: |
+          sdkmanager "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - run: npm ci
+
+      - name: Initialize Android project
+        run: npx tauri android init --ci --skip-targets-install
+
+      - name: Build Android APK
+        run: npx tauri android build --debug --target aarch64 --apk
+
+      - name: Collect APK
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")"
+          APK="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print -quit)"
+          test -n "$APK" || { echo "Android APK not found"; exit 1; }
+
+          mkdir -p "$RUNNER_TEMP/packages"
+          cp "$APK" "$RUNNER_TEMP/packages/Scorpion-Watermark-${VERSION}-Android-debug.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: ${{ runner.temp }}/packages/*.apk
+          if-no-files-found: error
+          retention-days: 14

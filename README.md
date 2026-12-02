@@ -99,6 +99,12 @@ npm run tauri ios build
 
 > **注意**：移动端配置文件为 `src-tauri/tauri.android.conf.json` 和 `src-tauri/tauri.ios.conf.json`，Tauri CLI 会自动合并。首次构建需先运行 `npm run tauri android init` / `npm run tauri ios init` 初始化项目。
 
+### GitHub Actions 自动构建
+
+每次推送到 `main` 都会并行构建 macOS DMG、iOS 模拟器 App 和 Android 调试 APK。构建文件可在仓库的 **Actions → 对应运行记录 → Artifacts** 下载，保留 14 天；也可手动触发 `Build main` 工作流。
+
+iOS 产物是未签名的模拟器 App 压缩包，不能安装到实体设备。构建可安装到实体 iPhone 的 IPA 需要 Apple Developer 签名证书和 provisioning profile；该工作流不处理发布签名。
+
 ### 基本流程
 
 1. **拖入或点击选择文件**（支持 JPG / PNG / WebP / GIF / HEIC / PDF）
