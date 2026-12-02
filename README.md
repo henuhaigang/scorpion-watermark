@@ -101,9 +101,9 @@ npm run tauri ios build
 
 ### GitHub Actions 自动构建
 
-每次推送到 `main` 都会并行构建 macOS DMG、iOS 模拟器 App 和 Android 调试 APK。构建文件可在仓库的 **Actions → 对应运行记录 → Artifacts** 下载，保留 14 天；也可手动触发 `Build main` 工作流。
+每次推送到 `main` 都会并行构建 macOS DMG、iOS 模拟器 App 和 Android 调试 APK。每次工作流运行会按项目当前的主、次版本号和 GitHub Actions run number 生成构建版本，例如 `0.1.12`；该版本只用于本次构建产物，不会提交版本文件。构建文件可在仓库的 **Actions → 对应运行记录 → Artifacts** 下载，保留 14 天；也可手动触发 `Build main` 工作流。三端构建均成功后，推送触发的工作流会自动创建对应的 `v<构建版本>` tag 和 GitHub Release，并附上本次构建产物。
 
-iOS 产物是未签名的模拟器 App 压缩包，不能安装到实体设备。构建可安装到实体 iPhone 的 IPA 需要 Apple Developer 签名证书和 provisioning profile；该工作流不处理发布签名。
+iOS 产物是未签名的模拟器 App 压缩包，不能安装到实体设备。构建可安装到实体 iPhone 的 IPA 需要 Apple Developer 签名证书和 provisioning profile；该工作流不处理发布签名。Android CI 使用 API 36 构建，以兼容 GitHub runner 当前可安装的 Android SDK。
 
 ### 基本流程
 
