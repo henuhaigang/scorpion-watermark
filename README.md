@@ -65,10 +65,10 @@ python3 scripts/build_font.py /path/to/你的开源中文字体.otf
 | 鉴定 / 追责功能 | ❌ 未实现 | 依赖隐形水印，一并不可用 |
 | 透明 PNG 导出为 JPEG | ✅ 可用 | 自动合成到不透明底图 |
 | 隐形水印（嵌入 / 提取） | ❌ 不可用 | 底层库提取功能失效，UI 已移除入口，见「已知限制」 |
-| PDF 水印 | ❌ 存在严重缺陷 | 会**覆盖原页面内容**，见「已知限制」 |
+| PDF 水印 | ✅ 已实现 | Type 3 矢量字形；PDF.js 逐页预览；35 项 Rust 测试通过；移动端 PDF 端到端流程待用最终渲染器复测 |
 | 描边 / 阴影 | ❌ 未实现 | 配置结构里有字段，但渲染未实现 |
-| Android 支持 | ⚠️ 配置就绪 | tauri.conf.json 已含 Android bundle 配置，待实机验证 |
-| iOS 支持 | ✅ 可用 | 相册选择、拍照、文件选择、预览、导出全功能可用 |
+| Android 支持 | ⚠️ 模拟器部分验证 | Pixel 7 / API 34 最终构建已安装并启动；PDF 流程待用最终渲染器复测；实体设备尚未验证 |
+| iOS 支持 | ⚠️ 模拟器部分验证 | iPhone 16 Pro / iOS 18.3.1 最终构建、安装与启动通过；PDF 文件选择、预览、导出待端到端复测 |
 
 ---
 
@@ -101,10 +101,10 @@ npm run tauri ios build
 
 ### 基本流程
 
-1. **拖入或点击选择文件**（支持 JPG / PNG / WebP / GIF / HEIC）
+1. **拖入或点击选择文件**（支持 JPG / PNG / WebP / GIF / HEIC / PDF）
 2. 在右侧面板填写水印文字，调整角度、透明度、字号比例、颜色
 3. 画布实时显示预览效果
-4. 选择输出格式，点击**导出**，指定保存位置
+4. 选择输出格式，点击**导出**，指定保存位置；PDF 始终导出为 PDF
 5. 导出会另存为新文件，**永不覆盖原图**
 
 ### 界面说明
@@ -297,13 +297,26 @@ lineHeight={LINE_HEIGHT_BASE + Math.max(lineSpacing, 0)}
 
 ## 已知限制
 
-### PDF 水印会破坏原文件内容
+### PDF 水印
 
-`core/pdf_watermark.rs` 用 `page_dict.set("Contents", ...)` **覆盖**了页面原有的内容流，
-导出的 PDF 会丢失原始页面内容。此外还存在：未注册所用字体资源、没有透明度处理、
-不铺排不旋转、用的是绝对字号而非比例字号、中文未设置编码。
+PDF 导出会给每一页追加水印内容流，保留页面原内容。水印字形从与预览相同的
+`WatermarkSC-Regular.ttf` 字体生成 Type 3 矢量轮廓，并使用 `ToUnicode` 与
+`ActualText` 保留中文文本映射，避免阅读器字体兼容差异导致乱码。字体及透明度
+资源使用不冲突的名称。原页面内容会被图形状态保护，避免页面留下的裁剪区域影响
+叠加水印。水印位置、平铺、旋转、字号和多行排版复用 `calculate_layout`。
 
-**请勿对 PDF 使用本工具的导出功能。**
+PDF.js 在本地逐页渲染预览；导出仍会逐页应用水印。PDF 保持原格式导出，
+图片格式与图片元数据选项不适用于 PDF。
+
+在 iOS 上，文件选择器返回的 PDF 具有安全作用域；应用会在授权有效时先复制到自身临时目录，
+再由预览与导出流程读取，不能直接依赖原始下载目录路径。
+
+### 平台验证记录
+
+- macOS：Apple Silicon arm64 版本已构建、安装并启动；PDF 应用内完整流程未单独端到端复测。
+- Android：Pixel 7 / API 34 最终调试版已构建、安装并启动；PDF 页面保留由 Rust 单测验证，移动端完整 PDF 流程待用最终矢量渲染器复测。
+- iOS：iPhone 16 Pro / iOS 18.3.1 最终模拟器构建、安装和启动通过；PDF 文件选择路径已修复，应用内全流程尚待复测。
+- iOS 15 与 Android API 24 最低支持版本、以及实体设备均未验证。
 
 ### 隐形水印与鉴定功能不可用
 
@@ -400,7 +413,7 @@ scorpion-watermark/
 dist-packages/Scorpion-Watermark-0.1.0-arm64.dmg
 ```
 
-各版本的发布说明归档在 `docs/releases/`，当前：[v0.1.0](docs/releases/v0.1.0.md)
+各版本的发布说明归档在 `docs/releases/`，初始发行版历史记录：[v0.1.0](docs/releases/v0.1.0.md)
 
 > ⚠️ **架构说明**：产物默认为**单架构（arm64）**。脚本会优先尝试 Universal Binary，
 > 但需要 `rustup target add x86_64-apple-darwin` 可用；未安装时会自动退回单架构
@@ -418,6 +431,16 @@ Universal Binary，同时支持 Intel 与 Apple Silicon。原始产物在
 脚本会依次完成：构建前端 → 构建 arm64 → 确保 x86_64 标准库可用 →
 构建 x86_64 → `lipo` 合并为 Universal Binary → `tauri bundle` 打包 DMG →
 校验签名 → 复制到 `dist-packages/`。
+
+### 在 Apple Silicon 本机安装
+
+```bash
+./scripts/build_dmg.sh --fast
+open dist-packages/Scorpion-Watermark-0.1.0-arm64.dmg
+```
+
+在打开的 DMG 中将 `Scorpion Watermark.app` 拖到「应用程序」文件夹。该快速构建仅适用于
+Apple Silicon；发布 Intel 与 Apple Silicon 通用版本请使用不带 `--fast` 的命令。
 
 ### 必须用官方 `tauri build`
 

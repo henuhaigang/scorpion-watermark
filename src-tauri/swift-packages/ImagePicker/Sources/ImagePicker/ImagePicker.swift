@@ -123,7 +123,7 @@ import UniformTypeIdentifiers
     }
     
     private func presentDocumentPicker(completion: @escaping ([String: Any]?) -> Void) {
-        let supportedTypes: [UTType] = [.image, .jpeg, .png, .gif, .webP, .heic]
+        let supportedTypes: [UTType] = [.image, .jpeg, .png, .gif, .webP, .heic, .pdf]
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: supportedTypes)
         picker.allowsMultipleSelection = false
         picker.delegate = self
@@ -282,17 +282,32 @@ extension ImagePicker: UIDocumentPickerDelegate {
             }
         }
         
+        let pathExtension = url.pathExtension.lowercased()
+        let isPdf = pathExtension == "pdf"
+        let fileExtension = pathExtension.isEmpty ? (isPdf ? "pdf" : "img") : pathExtension
+        let fileURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("picked_\(UUID().uuidString)")
+            .appendingPathExtension(fileExtension)
+
         do {
-            let data = try Data(contentsOf: url)
-            guard let image = UIImage(data: data) else {
-                completion(["error": "Failed to load image from file"])
-                return
+            try FileManager.default.copyItem(at: url, to: fileURL)
+
+            let image: UIImage?
+            if isPdf {
+                image = nil
+            } else {
+                let data = try Data(contentsOf: fileURL)
+                guard let decodedImage = UIImage(data: data) else {
+                    try? FileManager.default.removeItem(at: fileURL)
+                    completion(["error": "Failed to load image from file"])
+                    return
+                }
+                image = decodedImage
             }
-            
-            // Get file extension for mime type
-            let pathExtension = url.pathExtension.lowercased()
+
             let mimeType: String
             switch pathExtension {
+            case "pdf": mimeType = "application/pdf"
             case "jpg", "jpeg": mimeType = "image/jpeg"
             case "png": mimeType = "image/png"
             case "gif": mimeType = "image/gif"
@@ -302,14 +317,14 @@ extension ImagePicker: UIDocumentPickerDelegate {
             }
             
             let result: [String: Any] = [
-                "path": url.path,
+                "path": fileURL.path,
                 "mimeType": mimeType,
-                "width": Int(image.size.width * image.scale),
-                "height": Int(image.size.height * image.scale)
+                "width": image.map { Int($0.size.width * $0.scale) } ?? 0,
+                "height": image.map { Int($0.size.height * $0.scale) } ?? 0
             ]
             completion(result)
         } catch {
-            completion(["error": "Failed to read file: \(error.localizedDescription)"])
+            completion(["error": "Failed to copy file: \(error.localizedDescription)"])
         }
     }
     

@@ -231,14 +231,15 @@ async fn pick_image_android<R: Runtime>(
 ) -> Result<PickedImage, String> {
     let (tx, rx) = oneshot::channel();
     
-    let filter_name = match options.source {
-        ImageSource::Camera => "Images",
-        _ => "Images",
+    let filter_name = if matches!(options.source, ImageSource::File) {
+        "Files"
+    } else {
+        "Images"
     };
     
     app.dialog()
         .file()
-        .add_filter(filter_name, &["jpg", "jpeg", "png", "gif", "webp", "heic"])
+        .add_filter(filter_name, &["jpg", "jpeg", "png", "gif", "webp", "heic", "pdf"])
         .pick_file(move |file_path| {
             let path_str = file_path.map(|p| p.to_string()).unwrap_or_default();
             if path_str.is_empty() {
@@ -258,16 +259,33 @@ async fn pick_image_android<R: Runtime>(
                     }
                 }
             } else {
-                let mime_type = match path_str.split('.').last().unwrap_or("") {
+                let mime_type = match path_str
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
                     "jpg" | "jpeg" => "image/jpeg",
                     "png" => "image/png",
                     "gif" => "image/gif",
                     "webp" => "image/webp",
                     "heic" => "image/heic",
+                    "pdf" => "application/pdf",
                     _ => "application/octet-stream",
                 };
                 (path_str, mime_type.to_string())
             };
+
+            if mime_type == "application/pdf" || resolved_path.to_ascii_lowercase().ends_with(".pdf") {
+                let _ = tx.send(Ok(PickedImage {
+                    path: resolved_path,
+                    mime_type,
+                    width: 0,
+                    height: 0,
+                }));
+                return;
+            }
 
             let img = match image::ImageReader::open(&resolved_path) {
                 Ok(reader) => match reader.decode() {
@@ -349,6 +367,7 @@ fn resolve_content_uri(uri_str: &str) -> Result<(String, String), String> {
     
     // Determine file extension from MIME type
     let extension = match mime_type_str.as_str() {
+        "application/pdf" => ".pdf",
         "image/png" => ".png",
         "image/gif" => ".gif",
         "image/webp" => ".webp",
@@ -406,14 +425,15 @@ async fn pick_image_fallback<R: Runtime>(
 ) -> Result<PickedImage, String> {
     let (tx, rx) = oneshot::channel();
     
-    let filter_name = match options.source {
-        ImageSource::Camera => "Images",
-        _ => "Images",
+    let filter_name = if matches!(options.source, ImageSource::File) {
+        "Files"
+    } else {
+        "Images"
     };
     
     app.dialog()
         .file()
-        .add_filter(filter_name, &["jpg", "jpeg", "png", "gif", "webp", "heic"])
+        .add_filter(filter_name, &["jpg", "jpeg", "png", "gif", "webp", "heic", "pdf"])
         .pick_file(move |file_path| {
             let path_str = file_path.map(|p| p.to_string()).unwrap_or_default();
             if path_str.is_empty() {
@@ -421,14 +441,31 @@ async fn pick_image_fallback<R: Runtime>(
                 return;
             }
             
-            let mime_type = match path_str.split('.').last().unwrap_or("") {
+            let mime_type = match path_str
+                .rsplit('.')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+                .as_str()
+            {
                 "jpg" | "jpeg" => "image/jpeg",
                 "png" => "image/png",
                 "gif" => "image/gif",
                 "webp" => "image/webp",
                 "heic" => "image/heic",
+                "pdf" => "application/pdf",
                 _ => "application/octet-stream",
             };
+
+            if mime_type == "application/pdf" {
+                let _ = tx.send(Ok(PickedImage {
+                    path: path_str,
+                    mime_type: mime_type.to_string(),
+                    width: 0,
+                    height: 0,
+                }));
+                return;
+            }
 
             let img = match image::ImageReader::open(&path_str) {
                 Ok(reader) => match reader.decode() {
